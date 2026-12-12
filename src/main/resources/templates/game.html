@@ -1,19 +1,13 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org">
 <head>
+    <meta charset="UTF-8">
+    <meta name="_csrf" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <title>Tic Tac Toe Game</title>
-    <style>
-        td {
-            width: 60px;
-            height: 60px;
-            text-align: center;
-            border: 2px solid black;
-            font-size: 2rem;
-            cursor: pointer;
-        }
-    </style>
+    <link th:href="@{/style.css}" rel="stylesheet">
 </head>
-<body style="background: radial-gradient(circle,lightcyan,skyblue,deepskyblue); font-family:sans-serif;">
+<body>
 
 <!-- Top bar -->
 <div style="text-align:right;margin:10px;">
@@ -27,6 +21,7 @@
     </form>
 </div>
 <h2 style="text-align:center;">Game #[[${gameId}]]</h2>
+
 <!-- PvP waiting/join block -->
 <div id="waitingBlock" style="text-align:center;" th:if="${game != null and game.status == 'WAITING'}">
     <p>Waiting for an opponent...</p>
@@ -39,37 +34,57 @@
 </div>
 
 <!-- Board -->
-<table id="board" border="2" height="50%" width="25%" align="center">
-    <tr>
-        <td id="cell0"></td><td id="cell1"></td><td id="cell2"></td>
-    </tr>
-    <tr>
-        <td id="cell3"></td><td id="cell4"></td><td id="cell5"></td>
-    </tr>
-    <tr>
-        <td id="cell6"></td><td id="cell7"></td><td id="cell8"></td>
-    </tr>
-</table>
+
+<div id="boardWrap">
+    <table id="board" aria-label="Tic Tac Toe board">
+        <tbody>
+        <tr>
+            <td><button class="board-cell" id="cell0" type="button" aria-label="Square 1"></button></td>
+            <td><button class="board-cell" id="cell1" type="button" aria-label="Square 2"></button></td>
+            <td><button class="board-cell" id="cell2" type="button" aria-label="Square 3"></button></td>
+        </tr>
+        <tr>
+            <td><button class="board-cell" id="cell3" type="button" aria-label="Square 4"></button></td>
+            <td><button class="board-cell" id="cell4" type="button" aria-label="Square 5"></button></td>
+            <td><button class="board-cell" id="cell5" type="button" aria-label="Square 6"></button></td>
+        </tr>
+        <tr>
+            <td><button class="board-cell" id="cell6" type="button" aria-label="Square 7"></button></td>
+            <td><button class="board-cell" id="cell7" type="button" aria-label="Square 8"></button></td>
+            <td><button class="board-cell" id="cell8" type="button" aria-label="Square 9"></button></td>
+        </tr>
+        </tbody>
+    </table>
+    <svg id="winningLine" viewBox="0 0 3 3" preserveAspectRatio="none" aria-hidden="true">
+        <line id="winningLineGraphic" x1="0" y1="0" x2="0" y2="0" visibility="hidden"></line>
+    </svg>
+</div>
 
 <!-- Controls -->
 <div style="text-align: center; margin-top: 10px;">
-    <!-- optional: new game directly from here -->
-    <form th:action="@{/game/new}" method="post" style="display:inline;margin-right:10px;">
+    <form th:action="@{/game/mode}" method="get" style="display:inline;margin-right:10px;">
         <button type="submit" style="width:100px;" id="newGameButton">New Game</button>
     </form>
 
     <input type="button" value="Undo" style="width: 100px" id="undoButton">
     <br><br>
     <a th:href="@{/game/puzzle}"><button type="button">Puzzles</button></a>
+    <form id="rematchForm"
+          th:action="@{/game/rematch/{id}(id=${game.id})}"
+          method="post"
+          hidden>
+        <button type="submit">Rematch</button>
+    </form>
     <a th:href="@{/game/Awaiting}"><button type="button">....</button></a>
 </div>
 
-<div id="gameStatus" style="text-align:center;margin-top:10px;font-weight:bold;"></div>
+<div id="gameStatus" style="text-align:center;margin-top:10px;font-weight:bold;">Connecting…</div>
 <div id="timer" style="text-align:center;margin-top:5px;"></div>
 
 <!-- Leaderboard -->
 <div style="text-align:center; margin-top: 20px;">
     <h3>🏆 Leaderboard</h3>
+    <p>Top players based on their performance:</p>
     <table border="1" style="margin:auto;border-collapse:collapse;background:white;">
         <tr style="background:#add8e6;">
             <th>Player</th>
@@ -78,91 +93,154 @@
             <th>Ties</th>
             <th>Games</th>
         </tr>
-        <tr th:each="p : ${players}">
-            <td th:text="${p.username}"></td>
-            <td th:text="${p.wins}"></td>
-            <td th:text="${p.losses}"></td>
-            <td th:text="${p.ties}"></td>
-            <td th:text="${p.gamesPlayed}"></td>
-        </tr>
+        <tbody id="leaderboardBody">
+            <tr th:each="p : ${players}">
+                <td th:text="${p.username}"></td>
+                <td th:text="${p.wins}"></td>
+                <td th:text="${p.losses}"></td>
+                <td th:text="${p.ties}"></td>
+                <td th:text="${p.gamesPlayed}"></td>
+            </tr>
+        </tbody>
     </table>
 </div>
 
-<!-- JS -->
 <script th:inline="javascript">
     const gameId = /*[[${gameId}]]*/ 0;
 </script>
+<script src="/webjars/stomp__stompjs/7.3.0/bundles/stomp.umd.min.js"></script>
 <script>
-    const cells = document.querySelectorAll('#board td');
+    const cells = document.querySelectorAll('#board td .board-cell');
+    const statusElement = document.getElementById('gameStatus');
+    const undoButton = document.getElementById('undoButton');
+    const csrfToken = document.querySelector('meta[name="_csrf"]').content;
+    const csrfHeaderName = document.querySelector('meta[name="_csrf_header"]').content;
+    const rematchForm = document.getElementById('rematchForm');
+
     let gameOverShown = false;
-
-    // Server-anchored timer — reset when game actually starts (both players joined)
     let gameStartTime = null;
+    let lastStateVersion = -1;
+    let timerIntervalId = null;
 
-    // click -> move
-    cells.forEach((cell, i) => {
-        cell.addEventListener('click', () => {
-            fetch(`/game/move/${gameId}/${i}`, { method: 'POST' })
-                .then(res => {
-                    if (!res.ok) { throw new Error("Move failed"); }
-                    return res.json();
-                })
-                .then(updateFromState)
-                .catch(err => console.log(err));
-        });
+    const socketScheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const client = new StompJs.Client({
+        brokerURL: `${socketScheme}//${window.location.host}/ws`,
+        connectHeaders: {
+            [csrfHeaderName]: csrfToken
+        },
+        // Reconnection & heartbeat config
+        reconnectDelay: 5000,
+        heartbeatIncoming: 10000,
+        heartbeatOutgoing: 10000,
+
+        // Subscription & sync config
+        onConnect: () => {
+            statusElement.textContent = 'Connected. Synchronizing game…';
+
+            // Subscribe before requesting the snapshot so no later game event is missed.
+            client.subscribe(`/topic/games/${gameId}`, handleStateMessage);
+            client.subscribe(`/user/queue/games/${gameId}/state`, handleStateMessage);
+            client.subscribe(`/user/queue/games/${gameId}/errors`, handleCommandError);
+
+            client.publish({
+                destination: `/app/games/${gameId}/sync`,
+                body: '{}'
+            });
+        },
+        onWebSocketClose: () => {
+            statusElement.textContent = 'Connection lost. Reconnecting…';
+        },
+        onStompError: () => {
+            statusElement.textContent = 'The game connection was rejected.';
+        }
     });
 
-    // undo
-    document.getElementById("undoButton").addEventListener("click", () => {
-        if(gameOverShown) return; // No undo after game over
+    function handleStateMessage(message) {
+        try {
+            updateFromState(JSON.parse(message.body));
+        } catch (error) {
+            console.error('Could not read game state message.', error);
+            statusElement.textContent = 'Received an invalid game update.';
+        }
+    }
 
-        fetch(`/game/undo/${gameId}`, { method: 'POST' })
-            .then(res => res.json())
-            .then(updateFromState)
-            .catch(err => console.log(err));
-
-    });
+    function handleCommandError(message) {
+        try {
+        const error = JSON.parse(message.body);
+        if (Number(error.gameId) !== Number(gameId)) return;
+        statusElement.textContent = error.message || 'The game command was rejected.';
+    } catch (error) {
+        console.error('Could not read game error message.', error);
+        statusElement.textContent = 'The game command was rejected.';
+    }
+    }
 
     // common UI updater for moves, undo and polling
     function updateFromState(data) {
-        // board
-        data.board.forEach((val, idx) => {
-            document.getElementById('cell' + idx).textContent =
-                val === '-' ? '' : val;
+        if (Number(data.gameId) !== Number(gameId)) return;
+
+        const incomingVersion = Number(data.version);
+        if (!Number.isFinite(incomingVersion) || incomingVersion < lastStateVersion) return;
+        lastStateVersion = incomingVersion;
+
+        data.board.forEach((value, index) => {
+            const cell = cells[index];
+            if (!cell) return;
+            const mark = value === '-' ? '' : value;
+            cell.textContent = mark;
+            cell.setAttribute('aria-label', `Square ${index + 1}${mark ? `: ${mark}` : ''}`);
+            cell.disabled = value !== '-' || Boolean(data.winner) || data.status === 'WAITING';
         });
+        drawWinningLine(data.board, data.winner);
 
-        if (data.winner && !gameOverShown) {
-            gameOverShown = true;
-            showGameOver(data.winner);
-        } else if (!data.winner) {
-            document.getElementById('gameStatus').textContent =
-                data.currentPlayer + "'s turn";
+        if (!gameStartTime && data.startedAt) {
+            gameStartTime = Number(data.startedAt);
         }
 
-        // Hide waiting block if status is no longer WAITING
-        if (data.status !== 'WAITING') {
-            const waitingBlock = document.getElementById('waitingBlock');
-            if (waitingBlock) {
-                waitingBlock.style.display = 'none';
-            }
+        const waitingBlock = document.getElementById('waitingBlock');
+        if (data.status !== 'WAITING' && waitingBlock) {
+            waitingBlock.style.display = 'none';
         }
-    }
 
-    // polling, runs for BOTH players
-    function pollState() {
-        if (gameOverShown) return;
-
-        fetch(`/game/state/${gameId}`)
-            .then(res => res.json())
-            .then(data => {
-            // startedAt arrives as epoch-ms (Long) — no timezone parsing issues
-            if (!gameStartTime && data.startedAt) {
-                gameStartTime = data.startedAt; // just a number
+        if (data.winner) {
+            if (!gameOverShown) {
+                rematchForm.hidden = false;
+                updateTimer(); // Render the final elapsed time before stopping ticks.
+                gameOverShown = true;
+                if (timerIntervalId !== null) {
+                    clearInterval(timerIntervalId);
+                    timerIntervalId = null;
+                }
+                showGameOver(data.winner);
+                refreshLeaderboard();
             }
-            updateFromState(data);
-        })
-            .catch(err => console.log(err));
+        } else {
+            gameOverShown = false;
+            statusElement.textContent = data.status === 'WAITING'
+                ? 'Waiting for an opponent…'
+                : `${data.currentPlayer}'s turn`;
+        }
+
     }
+
+    function publishCommand(destination, body = '{}') {
+        if (!client.connected || gameOverShown) return;
+        client.publish({
+            destination,
+            headers: { 'content-type': 'application/json' },
+            body
+        });
+    }
+
+    cells.forEach((cell, index) => {
+        cell.addEventListener('click', () => {
+            publishCommand(`/app/games/${gameId}/move`, JSON.stringify({ position: index }));
+        });
+    });
+
+    undoButton.addEventListener('click', () => {
+        publishCommand(`/app/games/${gameId}/undo`);
+    });
 
     function updateTimer() {
         if (!gameStartTime) return;
@@ -173,40 +251,68 @@
             `Game time: ${mins}m ${secs}s`;
     }
 
-    // initial load + intervals
-    pollState();
-    setInterval(pollState, 1000);   // sync state every 1s  
-    setInterval(updateTimer, 1000); // tick the timer every 1s
+    function drawWinningLine(board, winner) {
+        const graphic = document.getElementById('winningLineGraphic');
+        const winningCombinations = [
+            { positions: [0, 1, 2], x1: 0.15, y1: 0.5, x2: 2.85, y2: 0.5 },
+            { positions: [3, 4, 5], x1: 0.15, y1: 1.5, x2: 2.85, y2: 1.5 },
+            { positions: [6, 7, 8], x1: 0.15, y1: 2.5, x2: 2.85, y2: 2.5 },
+            { positions: [0, 3, 6], x1: 0.5, y1: 0.15, x2: 0.5, y2: 2.85 },
+            { positions: [1, 4, 7], x1: 1.5, y1: 0.15, x2: 1.5, y2: 2.85 },
+            { positions: [2, 5, 8], x1: 2.5, y1: 0.15, x2: 2.5, y2: 2.85 },
+            { positions: [0, 4, 8], x1: 0.15, y1: 0.15, x2: 2.85, y2: 2.85 },
+            { positions: [2, 4, 6], x1: 2.85, y1: 0.15, x2: 0.15, y2: 2.85 }
+        ];
+        const winningCombination = winner && winner !== 'Draw'
+            ? winningCombinations.find(combination =>
+                combination.positions.every(position => board[position] === winner))
+            : null;
 
-    function showGameOver(winner) {
-        const overlay = document.createElement('div');
-        overlay.style.position = 'fixed';
-        overlay.style.top = '0';
-        overlay.style.left = '0';
-        overlay.style.width = '100%';
-        overlay.style.height = '100%';
-        overlay.style.background = 'rgba(0,0,0,0.8)';
-        overlay.style.color = 'white';
-        overlay.style.fontSize = '3rem';
-        overlay.style.display = 'flex';
-        overlay.style.justifyContent = 'center';
-        overlay.style.alignItems = 'center';
-        overlay.style.zIndex = '1000';
-
-        let message;
-        if (winner === 'Draw') {
-            message = "Game Over — It's a draw!";
-        } else {
-            message = `Game Over — ${winner} wins!`;
+        if (!winningCombination) {
+            graphic.setAttribute('visibility', 'hidden');
+            return;
         }
 
-        overlay.textContent = message;
-        document.body.appendChild(overlay);
-
-        setTimeout(() => {
-            window.location.href = "/game";
-        }, 2000);
+        graphic.setAttribute('x1', winningCombination.x1);
+        graphic.setAttribute('y1', winningCombination.y1);
+        graphic.setAttribute('x2', winningCombination.x2);
+        graphic.setAttribute('y2', winningCombination.y2);
+        graphic.setAttribute('visibility', 'visible');
     }
+
+    function showGameOver(winner) {
+        statusElement.textContent = winner === 'Draw'
+            ? "Game Over — It's a draw!"
+            : `Game Over — ${winner} wins!`;
+    }
+
+    function refreshLeaderboard() {
+        fetch('/game/leaderboard-data')
+            .then(response => {
+                if (!response.ok) throw new Error('Failed to load leaderboard');
+                return response.json();
+            })
+            .then(players => {
+                const tbody = document.getElementById('leaderboardBody');
+                if (!tbody) return;
+                tbody.replaceChildren();
+                players.forEach(player => {
+                    const row = document.createElement('tr');
+                    [player.username, player.wins, player.losses, player.ties, player.gamesPlayed]
+                        .forEach(value => {
+                            const cell = document.createElement('td');
+                            cell.textContent = value ?? '';
+                            row.appendChild(cell);
+                        });
+                    tbody.appendChild(row);
+                });
+            })
+            .catch(error => console.error('Could not refresh leaderboard.', error));
+    }
+
+    timerIntervalId = setInterval(updateTimer, 1000);
+    client.activate();
+    window.addEventListener('beforeunload', () => client.deactivate());
 </script>
 
 </body>

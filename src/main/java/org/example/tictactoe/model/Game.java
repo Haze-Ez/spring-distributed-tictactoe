@@ -34,6 +34,9 @@ public class Game {
     /** Set the moment both players are present — used as the synchronized timer anchor. */
     private Instant startedAt;
 
+    @Version
+    private Long stateVersion;
+
     @ElementCollection(fetch = FetchType.EAGER)
     private List<Integer> moveHistory = new ArrayList<>();
 
@@ -139,10 +142,32 @@ public class Game {
         status = "IN_PROGRESS";
     }
 
+    public List<String> getBoard() {
+        return new ArrayList<>(board);
+    }
+
+    public int getBoardSize() {
+        return BOARD_SIZE;
+    }
+
+
+    public List<Integer> getMoveHistory() {
+        return new ArrayList<>(moveHistory);
+    }
+
     public String getCharAt(int position) {
         if (position < 0 || position >= BOARD_SIZE) {
             throw new IllegalArgumentException("Invalid board position: " + position);
         }
         return board.get(position);
     }
+
+    public void setBoard(List<String> board) {
+        this.board = board != null ? new ArrayList<>(board) : new ArrayList<>();
+    }
+
+    public void setMoveHistory(List<Integer> moveHistory) {
+        this.moveHistory = moveHistory != null ? new ArrayList<>(moveHistory) : new ArrayList<>();
+    }
+
 }

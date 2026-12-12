@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.springframework.security.access.AccessDeniedException;
 
 @Service
 @Transactional
@@ -57,12 +58,36 @@ public class GameService {
         return gameRepository.save(game);
     }
 
+    public Game createRematchForUser(Long previousGameId, String username) {
+        Game previous = getGameForUser(previousGameId, username);
+        if (!"FINISHED".equals(previous.getStatus())) {
+            throw new IllegalStateException("A rematch is available only after the game ends.");
+        }
+        return createNewGameForUser(
+                username,
+                previous.isVsCpu(),
+                previous.getDifficulty()
+        );
+    }
+
     public Game getGame(Long id) {
         if (id == null) {
             throw new IllegalArgumentException("Game ID cannot be null");
         }
         return gameRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Game not found"));
+    }
+
+    public Game getGameForUser(Long id, String username){
+        Game game = getGame(id);
+        if(!belongsToUser(game, username)){
+            throw new AccessDeniedException("You do not have access to this game.");
+        }
+        return game;
+    }
+
+      public void assertParticipant(Long id, String username) {
+        getGameForUser(id, username);
     }
 
     public Game makeMove(Long gameId, int position, String username) {

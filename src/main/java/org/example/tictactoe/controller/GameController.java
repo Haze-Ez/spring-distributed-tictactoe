@@ -36,19 +36,9 @@ public class GameController {
 
         model.addAttribute("games", myGames);
         model.addAttribute("openGames", openGames);
+        model.addAttribute("players", userRepo.findTop10ByOrderByWinsDesc());
         return "games";
     }
-
-    // Get for mode redirection
-    @GetMapping("/new")
-    public String newGameGet(@RequestParam(required = false) Boolean cpu,
-            @RequestParam(required = false) String difficulty,
-            Principal principal) {
-        boolean vsCpu = cpu != null && cpu;
-        Game game = gameService.createNewGameForUser(principal.getName(), vsCpu, difficulty);
-        return "redirect:/game/" + game.getId();
-    }
-
     // 2) create new game (I am X)
     @PostMapping("/new")
     public String newGame(@RequestParam(required = false) Boolean cpu,
@@ -56,6 +46,12 @@ public class GameController {
             Principal principal) {
         Game game = gameService.createNewGameForUser(principal.getName(), cpu != null && cpu, difficulty);
         return "redirect:/game/" + game.getId();
+    }
+    // 2b) create new game (Rematch)
+    @PostMapping("/rematch/{gameId}")
+    public String rematch(@PathVariable Long gameId, Principal principal) {
+        Game rematch = gameService.createRematchForUser(gameId, principal.getName());
+        return "redirect:/game/" + rematch.getId();
     }
 
     @PostMapping("/join/{gameId}")
@@ -105,9 +101,8 @@ public class GameController {
 
     @GetMapping("/state/{gameId}")
     @ResponseBody
-    public Map<String, Object> gameState(@PathVariable Long gameId) {
-        Game game = gameService.getGame(gameId);
-
+    public Map<String, Object> gameState(@PathVariable Long gameId, Principal principal) {
+        Game game = gameService.getGameForUser(gameId, principal.getName());
         Map<String, Object> map = new HashMap<>();
         map.put("board", game.getBoard());
         map.put("currentPlayer", game.getCurrentPlayer());
